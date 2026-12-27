@@ -1,4 +1,4 @@
-<!-- esp32-S3-ws4-shelly-cp v0.2.0 (copied from esp32-s3-ws4-caravan-mini-shelly v1.1.0) -->
+<!-- esp32-S3-ws4-shelly-cp v0.3.0 (copied from esp32-s3-ws4-caravan-mini-shelly v1.1.0) -->
 # Board notes: Waveshare ESP32-S3-Touch-LCD-4 (V4)
 
 Things that cost time to find out, so the next project doesn't have to.

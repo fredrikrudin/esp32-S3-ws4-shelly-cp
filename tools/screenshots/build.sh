@@ -1,5 +1,5 @@
 #!/bin/sh
-# esp32-S3-ws4-shelly-cp v0.2.0
+# esp32-S3-ws4-shelly-cp v0.3.0
 # Renders the README screenshots with the firmware's own UI code, on a PC (Linux or macOS, g++).
 # Usage: sh tools/screenshots/build.sh    (output in tools/screenshots/out)
 set -e

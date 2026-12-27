@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /*
  * esp32-S3-ws4-shelly-cp - shared declarations
  *
@@ -21,7 +21,7 @@
 #include "esp_heap_caps.h"
 
 #define FW_NAME "esp32-S3-ws4-shelly-cp"
-#define FW_VERSION "0.2.0"
+#define FW_VERSION "0.3.0"
 
 /* USB serial on this board (HWCDC, defined in board.cpp) */
 #include "HWCDC.h"
@@ -70,7 +70,7 @@ enum TileIcon : uint8_t { ICON_POWER = 0, ICON_LIGHT, ICON_PLUG, ICON_HEAT, ICON
 enum DevKind : uint8_t { KIND_SWITCH = 0, KIND_TEMP = 1 };
 
 /* One dashboard button = one output (switch id) of one Shelly.
-   Saved to flash as one blob (key "dev2"); changing the struct starts afresh. */
+   Saved to flash as one blob (key "dev3"; config.cpp carries "dev2" lists over). */
 struct DevCfg {
   bool used;
   uint8_t transport;   // Transport
@@ -83,6 +83,7 @@ struct DevCfg {
   char name[24];       // shown on the button (UTF-8)
   char host[40];       // WiFi: IP address or host name (e.g. "shellyplugs-a1b2c3.local")
   char mac[18];        // Bluetooth: address "aa:bb:cc:dd:ee:ff"
+  char pass[33];       // the Shelly's password (user admin), "" = none
 };
 
 /* Live state of one button (under the state mutex, devices.cpp) */
@@ -172,18 +173,36 @@ struct FoundWifi {
   uint8_t temps;   // temperature sensors found (Add-on)
   uint8_t temp_ids[5];
   bool auth;       // password protected
+  bool pass_wrong; // a password was given and refused
 };
 void net_search_start();            // starts a search (results come in over 3-6 s)
 bool net_search_running();
 int net_search_results(FoundWifi *out, int max);
-void net_probe_start(const char *host);  // manual address: ask the device what it is
+void net_probe_start(const char *host, const char *pass = "");  // ask a device what it is (manual address, or with its password)
 bool net_probe_running();
 bool net_probe_result(FoundWifi *out);   // false: no Shelly answered
 
 /* shelly_http.cpp: the WiFi worker, and plain HTTP GET for net.cpp */
 void http_start();
-/* GET http://host/path into buf (terminated). Returns the HTTP status, or a negative HTTPClient error. */
-int http_get(const char *host, const char *path, char *buf, size_t cap, uint16_t timeout_ms);
+/* GET http://host/path into buf (terminated). Returns the HTTP status, or a negative HTTPClient error.
+   With a password: SHA-256 digest (Gen2+), or basic authentication as admin (gen 1). */
+int http_get(const char *host, const char *path, char *buf, size_t cap, uint16_t timeout_ms,
+             const char *pass = nullptr, uint8_t gen = 2);
+
+/* auth.cpp: Shelly Gen2+ digest authentication */
+struct DigestChallenge {
+  bool valid;
+  char realm[48];
+  char nonce[64];
+  uint32_t nc;  // requests answered with this nonce so far
+};
+struct DigestAnswer {
+  char nc[9], cnonce[17], response[65];
+};
+bool digest_parse(const char *src, DigestChallenge &ch);  // from a WWW-Authenticate header or a 401 RPC error
+void digest_answer(const char *pass, DigestChallenge &ch, const char *ha2_input, DigestAnswer &out);
+bool auth_cache_get(const char *key, DigestChallenge &ch);  // key: host or Bluetooth address
+void auth_cache_put(const char *key, const DigestChallenge &ch);
 
 /* shelly_ble.cpp: the Bluetooth worker, and the Bluetooth search */
 struct FoundBle {

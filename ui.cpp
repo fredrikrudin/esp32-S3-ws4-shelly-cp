@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* The dashboard: a grid of big buttons, one per Shelly output, 6 to a page
    (swipe sideways for the next page). Tap switches; press and hold shows the
    details. The header has the clock, WiFi and Bluetooth state, All off and

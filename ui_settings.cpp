@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* Settings: Devices (add, edit, order, remove), WiFi, Display.
 
    Adding a device:
@@ -117,7 +117,7 @@ static void panel_close(lv_obj_t *p) {
 /* =====================================================================
    Edit one device
    ===================================================================== */
-static lv_obj_t *ed = NULL, *ed_name, *ed_host, *ed_chan, *ed_icons;
+static lv_obj_t *ed = NULL, *ed_name, *ed_host, *ed_chan, *ed_icons, *ed_pass;
 static int ed_idx = -1;
 
 static void ed_back_cb(lv_event_t *) {
@@ -132,6 +132,7 @@ static void ed_save_cb(lv_event_t *) {
   DevCfg &c = dev_cfg[ed_idx];
   const char *n = lv_textarea_get_text(ed_name);
   if (n[0]) strlcpy(c.name, n, sizeof(c.name));
+  strlcpy(c.pass, lv_textarea_get_text(ed_pass), sizeof(c.pass));  // empty: no password
   if (ed_host) {
     const char *h = lv_textarea_get_text(ed_host);
     if (h[0]) strlcpy(c.host, h, sizeof(c.host));
@@ -222,6 +223,12 @@ void settings_edit_device(int i) {
   }
   lv_obj_set_width(ed_chan, 150);
 
+  make_label(body, TR("Password (only if the Shelly has one; user admin)"), true);
+  ed_pass = make_ta(body, TR("No password"), 440);
+  lv_textarea_set_password_mode(ed_pass, true);
+  lv_textarea_set_max_length(ed_pass, sizeof(c.pass) - 1);
+  lv_textarea_set_text(ed_pass, c.pass);
+
   ed_host = NULL;
   if (c.transport == TR_WIFI) {
     make_label(body, TR("Address (IP or name)"), true);
@@ -252,14 +259,19 @@ void settings_edit_device(int i) {
 /* =====================================================================
    Add over WiFi
    ===================================================================== */
-static lv_obj_t *aw = NULL, *aw_list, *aw_status, *aw_ip, *aw_check;
+static lv_obj_t *aw = NULL, *aw_list, *aw_status, *aw_ip, *aw_check, *aw_pass;
 static FoundWifi aw_found[MAX_FOUND];
 static int aw_n = -1;
 static bool aw_probing = false;
 
 static void add_wifi_device(const FoundWifi &f) {
-  if (f.auth) {
-    set_label(aw_status, TR("This Shelly has a password, which isn't supported yet. Switch authentication off in its web page to use it here."));
+  const char *pass = lv_textarea_get_text(aw_pass);
+  if (f.auth && !pass[0]) {
+    set_label(aw_status, TR("This Shelly has a password: type it in the Password field, then tap the device again."));
+    return;
+  }
+  if (f.pass_wrong) {
+    set_label(aw_status, TR("Wrong password for this Shelly (the user is always admin)."));
     return;
   }
   int outs = f.outputs ? f.outputs : 1;  // GUESS: unknown means one
@@ -272,6 +284,7 @@ static void add_wifi_device(const FoundWifi &f) {
     c.channel = k;
     c.icon = strcasestr(f.model, "plug") || strcasestr(f.name, "plug") ? ICON_PLUG : ICON_POWER;  // Plug S Gen3: "PlugSG3"
     strlcpy(c.host, f.host, sizeof(c.host));
+    if (f.auth) strlcpy(c.pass, pass, sizeof(c.pass));
     if (outs > 1) snprintf(c.name, sizeof(c.name), "%.18s %d", f.name, k + 1);
     else strlcpy(c.name, f.name, sizeof(c.name));
     if (dev_add(c) >= 0) added++;
@@ -286,6 +299,7 @@ static void add_wifi_device(const FoundWifi &f) {
     c.channel = f.temp_ids[k];
     c.icon = ICON_TEMP;
     strlcpy(c.host, f.host, sizeof(c.host));
+    if (f.auth) strlcpy(c.pass, pass, sizeof(c.pass));
     snprintf(c.name, sizeof(c.name), TR("Temperature %d"), k + 1);
     if (dev_add(c) >= 0) added++;
   }
@@ -298,7 +312,18 @@ static void add_wifi_device(const FoundWifi &f) {
 
 static void aw_pick_cb(lv_event_t *e) {
   int k = (int)(intptr_t)lv_event_get_user_data(e);
-  if (k >= 0 && k < aw_n) add_wifi_device(aw_found[k]);
+  if (k < 0 || k >= aw_n) return;
+  const FoundWifi &f = aw_found[k];
+  /* with a password, ask the device again: its outputs and sensors can only
+     be listed once it accepts the password */
+  if (f.auth && lv_textarea_get_text(aw_pass)[0] && !aw_probing) {
+    lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
+    net_probe_start(f.host, lv_textarea_get_text(aw_pass));
+    aw_probing = true;
+    set_label(aw_status, TR("Checking the password..."));
+    return;
+  }
+  add_wifi_device(f);
 }
 
 static void aw_search_cb(lv_event_t *) {
@@ -320,7 +345,7 @@ static void aw_check_cb(lv_event_t *) {
     return;
   }
   lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
-  net_probe_start(h);
+  net_probe_start(h, lv_textarea_get_text(aw_pass));
   aw_probing = true;
   set_label(aw_status, TR("Asking the device..."));
 }
@@ -347,7 +372,7 @@ static void aw_timer() {
       char extra[24] = "";
       if (f.temps) snprintf(extra, sizeof(extra), ", %u temp.", f.temps);
       snprintf(b, sizeof(b), "%s\n%s  -  %s  -  %u output%s%s%s", f.name, f.host, f.model, f.outputs ? f.outputs : 1,
-               f.outputs == 1 || !f.outputs ? "" : "s", extra, f.auth ? "  -  password" : "");
+               f.outputs == 1 || !f.outputs ? "" : "s", extra, f.auth ? "  -  " LV_SYMBOL_EYE_CLOSE " password" : "");
       lv_obj_t *btn = lv_list_add_btn(aw_list, LV_SYMBOL_WIFI, b);
       lv_obj_add_event_cb(btn, aw_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
     }
@@ -362,6 +387,9 @@ static void open_add_wifi(lv_event_t *) {
   lv_obj_t *r = make_row(body);
   make_btn(r, LV_SYMBOL_REFRESH " Search again", aw_search_cb, NULL);
   aw_status = make_label(body, "", true);
+  aw_pass = make_ta(body, TR("Password, if the Shelly has one"), 448);
+  lv_textarea_set_password_mode(aw_pass, true);
+  lv_textarea_set_max_length(aw_pass, 32);
   aw_list = lv_list_create(body);
   lv_obj_set_size(aw_list, 448, 170);
   lv_obj_set_style_bg_color(aw_list, lv_color_hex(COL_PANEL), 0);
@@ -375,7 +403,7 @@ static void open_add_wifi(lv_event_t *) {
 /* =====================================================================
    Add over Bluetooth
    ===================================================================== */
-static lv_obj_t *ab = NULL, *ab_list, *ab_status;
+static lv_obj_t *ab = NULL, *ab_list, *ab_status, *ab_pass;
 static FoundBle ab_found[MAX_FOUND];
 static int ab_n = 0;
 static uint32_t ab_drawn_hash = 0;
@@ -433,6 +461,7 @@ static void ab_pick_cb(lv_event_t *e) {
     c.icon = strcasestr(f.name, "plug") ? ICON_PLUG : ICON_POWER;  // "ShellyPlugSG3-..."
     c.addr_type = f.addr_type;
     strlcpy(c.mac, f.mac, sizeof(c.mac));
+    strlcpy(c.pass, lv_textarea_get_text(ab_pass), sizeof(c.pass));
     if (outs > 1) snprintf(c.name, sizeof(c.name), "%.18s %d", f.name, k + 1);
     else strlcpy(c.name, f.name, sizeof(c.name));
     if (dev_add(c) >= 0) added++;
@@ -473,7 +502,10 @@ static void open_add_ble(lv_event_t *) {
   ble_start();  // only started when first needed: it costs ~66 kB of internal RAM
   lv_obj_t *body;
   ab = panel_open(TR("Add over Bluetooth"), &body, ab_back_cb);
-  make_label(body, TR("On the Shelly (app or its web page): Bluetooth on, RPC over Bluetooth on, no password, then start pairing. It stays in pairing mode for 3 minutes. Shelly devices in range appear below within ~10 s."), true);
+  make_label(body, TR("On the Shelly (app or its web page): Bluetooth on, RPC over Bluetooth on, then start pairing. It stays in pairing mode for 3 minutes. Shelly devices in range appear below within ~10 s."), true);
+  ab_pass = make_ta(body, TR("Password, if the Shelly has one"), 448);
+  lv_textarea_set_password_mode(ab_pass, true);
+  lv_textarea_set_max_length(ab_pass, 32);
   ab_status = make_label(body, "");
   ab_list = lv_list_create(body);
   lv_obj_set_size(ab_list, 448, 200);

@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /*
  * esp32-S3-ws4-shelly-cp
  * A touch dashboard for Shelly devices on the Waveshare ESP32-S3-Touch-LCD-4 (V4,

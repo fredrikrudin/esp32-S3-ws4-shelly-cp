@@ -1,7 +1,7 @@
-<!-- esp32-S3-ws4-shelly-cp v0.2.0 -->
+<!-- esp32-S3-ws4-shelly-cp v0.3.0 -->
 # esp32-S3-ws4-shelly-cp
 
-**Version 0.2.0 - EXPERIMENTAL, not yet tested on the board.** A touch control panel for
+**Version 0.3.0 - EXPERIMENTAL, not yet tested on the board.** A touch control panel for
 Shelly devices: big buttons that switch Shelly plugs, relays and Pro PM outputs over **WiFi**
 (plain HTTP on your own network, no cloud) or **Bluetooth** (Shelly's BLE RPC), with power,
 energy and temperature. What changed is in [CHANGELOG.md](CHANGELOG.md).
@@ -27,7 +27,7 @@ where switching Shelly devices over Bluetooth was first worked out; see
 | ![Page 2](screen-dashboard-page2.png) | ![First start](screen-first-start.png) |
 | **Page 2** – swipe sideways; a temperature sensor shows °C | **First start** – no buttons yet |
 | ![Settings: Devices](screen-settings-devices.png) | ![Edit](screen-edit.png) |
-| **Settings → Devices** – every button, with how it is reached | **Edit** – name, icon, output or sensor, address, order, remove |
+| **Settings → Devices** – every button, with how it is reached | **Edit** – name, icon, output or sensor, password, address, order, remove |
 | ![Add over WiFi](screen-add-wifi.png) | ![Add over Bluetooth](screen-add-bluetooth.png) |
 | **Add over WiFi** – Shelly devices found on the network, with outputs and sensors; or type an address | **Add over Bluetooth** – Shelly devices in range, and how to put one in pairing mode |
 | ![Settings: WiFi](screen-settings-wifi.png) | ![Settings: Display](screen-settings-display.png) |
@@ -59,7 +59,7 @@ where switching Shelly devices over Bluetooth was first worked out; see
 | Gen1 (Shelly 1, 1PM, 2.5, Plug S ...) | Yes (`/relay/N`, `/status`) | No (Gen1 has no Bluetooth control) |
 | Temperature sensors on a Plus/Pro Add-on (`temperature:100`-`104`) | Yes, a button each | Yes (change the button to a sensor under Edit) |
 | H&T and other battery sensors | **No**: they sleep and don't answer requests | **No** |
-| Devices with a password | **Not yet** | **Not yet** |
+| Devices with a password (user admin) | Yes: Gen2/3/4 SHA-256 digest, Gen1 basic | Yes: Gen2/3/4 digest |
 | Dimmers, RGBW, covers | **Not yet** (switch outputs only) | **Not yet** |
 
 **WiFi** is the better choice when the Shelly is on your network: a read takes a few tens of
@@ -106,8 +106,10 @@ What went wrong in the caravan firmware, and what is done here instead:
      (some mesh routers block mDNS), type the Shelly's IP address and tap Check. Give each Shelly
      a fixed address in your router (DHCP reservation).
    - **Devices → + Bluetooth:** on the Shelly (app or its web page) switch on Bluetooth and RPC
-     over Bluetooth, switch off the password, and start pairing (3 minutes). Tap it in the list
-     when it appears; it is paired at once.
+     over Bluetooth and start pairing (3 minutes). Type its password if it has one, then tap it
+     in the list when it appears; it is paired at once.
+   - **Passwords:** a Shelly with a password (user admin) is added with the password typed on the
+     Add panel; change it later under Edit.
    - **Devices → (a device):** name, icon, output, order.
 
 The Serial Monitor (115200 baud) shows startup, free memory and every switch and failure;
@@ -117,7 +119,7 @@ switch it off under Settings → Display → Serial log.
 
 The version is `FW_VERSION` in `app.h`. It is shown under Settings → Display and in the first
 log line, and every file carries it on its first line as a comment
-(`// esp32-S3-ws4-shelly-cp v0.2.0`). Every change gets an entry in [CHANGELOG.md](CHANGELOG.md).
+(`// esp32-S3-ws4-shelly-cp v0.3.0`). Every change gets an entry in [CHANGELOG.md](CHANGELOG.md).
 
 ## Files
 
@@ -132,6 +134,7 @@ Everything is in one flat folder. `app.h` holds the shared configuration, data t
 | `shelly_http.cpp` | The WiFi worker: HTTP to Gen1 and Gen2+ devices |
 | `shelly_ble.cpp` | The Bluetooth worker (BLE RPC, pairing) and the Bluetooth search |
 | `net.cpp` | WiFi, the clock, the mDNS search and asking a device what it is |
+| `auth.cpp` | Shelly passwords: SHA-256 digest authentication (Gen2/3/4) |
 | `config.cpp` | Settings and buttons in flash, logging |
 | `ui.cpp` | The dashboard, details popup and screen dimming |
 | `ui_settings.cpp` | Settings: devices, WiFi, display |
@@ -172,7 +175,8 @@ unpacks as `esp32-S3-ws4-shelly-cp-main`, so rename that folder.
 | Settings are gone after an upload | *Erase All Flash Before Sketch Upload* is enabled |
 | Sketch too big | Partition scheme: choose one with a 3 MB app |
 | A WiFi button shows "Not reachable" | The Shelly's IP address changed: give it a fixed one in the router, then fix the address under Edit |
-| "Password protected (not supported yet)" | Switch authentication off in the Shelly's web page |
+| "Password protected: enter it under Edit" | The Shelly has a password: Settings → Devices → the device → Password |
+| "Wrong password" | The password under Edit doesn't match the Shelly's (the user name is always admin) |
 | A Bluetooth button shows "Not paired" | Put the Shelly in pairing mode (app → Bluetooth → pair), then tap the button |
 | Bluetooth devices pair, then lose their pairing one after another | `CONFIG_BT_NIMBLE_MAX_BONDS` is still 3 (see [Shelly over Bluetooth](#shelly-over-bluetooth)) |
 | Nothing found under Add over WiFi | mDNS blocked by the router: type the IP address instead |
@@ -182,7 +186,6 @@ unpacks as `esp32-S3-ws4-shelly-cp-main`, so rename that folder.
 
 - Not tested on the board yet; compiled against ESP32 core 3.3.5, LVGL 8.4.0, GFX Library 1.6.0,
   NimBLE-Arduino 2.3.6, SensorLib 0.5.2 and Waveshare's WS_CH32_IO.
-- No password support (Gen2 digest authentication, Gen1 basic authentication).
 - Switch outputs and Add-on temperature sensors only: no dimmers, lights, covers, H&T or BLU sensors.
 - A WiFi device is found by the address it was added with; it isn't looked up again if it changes.
 - English only. The text is marked for translation (`TR()`), as in the caravan firmware.

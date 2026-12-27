@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* Settings and the device list in flash (Preferences namespace "shdash"), and logging.
 
    Only the loop task writes here (the UI), so flash access stays single-threaded.
@@ -47,7 +47,14 @@ void log_fault(const char *fmt, ...) {
 
 /* ---------- flash ---------- */
 static const char *NS = "shdash";
-static const char *KEY_DEV = "dev2";  // version the key when DevCfg changes, or old lists are dropped
+static const char *KEY_DEV = "dev3";  // version the key when DevCfg changes, or old lists are dropped
+
+/* 0.2.0's button (no password), carried over to "dev3" once */
+struct DevCfgV2 {
+  bool used;
+  uint8_t transport, gen, channel, kind, icon, addr_type;
+  char name[24], host[40], mac[18];
+};
 
 static void defaults() {
   memset(&settings, 0, sizeof(settings));
@@ -81,15 +88,39 @@ void cfg_load() {
 
   cfg_lock();
   memset(dev_cfg, 0, sizeof(dev_cfg));
+  bool migrated = false;
   if (p.getBytesLength(KEY_DEV) == sizeof(dev_cfg)) p.getBytes(KEY_DEV, dev_cfg, sizeof(dev_cfg));
+  else if (p.getBytesLength("dev2") == sizeof(DevCfgV2) * MAX_DEV) {
+    static DevCfgV2 old[MAX_DEV];
+    p.getBytes("dev2", old, sizeof(old));
+    for (int i = 0; i < MAX_DEV; i++) {
+      DevCfg &d = dev_cfg[i];
+      d.used = old[i].used;
+      d.transport = old[i].transport;
+      d.gen = old[i].gen;
+      d.channel = old[i].channel;
+      d.kind = old[i].kind;
+      d.icon = old[i].icon;
+      d.addr_type = old[i].addr_type;
+      memcpy(d.name, old[i].name, sizeof(d.name));
+      memcpy(d.host, old[i].host, sizeof(d.host));
+      memcpy(d.mac, old[i].mac, sizeof(d.mac));
+    }
+    migrated = true;
+  }
   for (auto &d : dev_cfg) {  // never trust what comes back from flash to be terminated
     d.name[sizeof(d.name) - 1] = 0;
     d.host[sizeof(d.host) - 1] = 0;
     d.mac[sizeof(d.mac) - 1] = 0;
+    d.pass[sizeof(d.pass) - 1] = 0;
     if (d.icon >= ICON_COUNT) d.icon = ICON_POWER;
   }
   cfg_unlock();
   p.end();
+  if (migrated) {
+    logf("Buttons from 0.2.0 carried over");
+    cfg_save_devices();
+  }
   logf("Settings loaded: WiFi \"%s\", %d device(s)", settings.ssid, dev_count());
 }
 

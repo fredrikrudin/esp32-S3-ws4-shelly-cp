@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* Screenshot harness: the firmware's own UI code (ui.cpp, ui_settings.cpp, fonts)
    rendered by LVGL 8.4 on a PC, with example devices in place of real ones.
    Usage: shots <output folder>   (writes 480x480 RGB565 .raw files; topng.py makes PNGs) */
@@ -60,14 +60,14 @@ int net_search_results(FoundWifi *out, int max) {
   FoundWifi f[] = {
     { "shellyplugsg3-8cbfea9e1d44", "192.168.1.61", "PlugSG3", 2, 1, 0, {}, false },
     { "shellypro4pm-ec62608a4c11", "192.168.1.64", "Pro4PM", 2, 4, 0, {}, false },
-    { "shellyplus1pm-a8032ab91f20", "192.168.1.72", "Plus1PM", 2, 1, 2, { 100, 101 }, false },
+    { "shellyplus1pm-a8032ab91f20", "192.168.1.72", "Plus1PM", 2, 1, 2, { 100, 101 }, true },
     { "shelly1-98cdac2f1e3a", "192.168.1.70", "SHSW-1", 1, 1, 0, {}, false },
   };
   int n = 4 < max ? 4 : max;
   memcpy(out, f, n * sizeof(FoundWifi));
   return n;
 }
-void net_probe_start(const char *) {}
+void net_probe_start(const char *, const char *) {}
 bool net_probe_running() { return false; }
 bool net_probe_result(FoundWifi *) { return false; }
 void ble_start() {}

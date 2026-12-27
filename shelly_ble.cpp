@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* Shelly devices over Bluetooth (BLE RPC), and the Bluetooth search for Add device.
 
    Taken from esp32-s3-ws4-caravan-mini-shelly v1.1.0 (shelly.cpp and ble.cpp),
@@ -208,12 +208,14 @@ static float json_num(const char *key) {
   return strtof(p, NULL);
 }
 
+static bool cur_has_pass = false;  // the device being asked has a password set here
+
 static const char *json_error(char *out, size_t n) {
   const char *e = strstr(rx_buf, "\"error\":");
   if (!e) return NULL;
   const char *code = strstr(e, "\"code\":");
   if (code && atoi(code + 7) == 401) {
-    strlcpy(out, TR("Password protected (not supported yet)"), n);
+    strlcpy(out, cur_has_pass ? TR("Wrong password") : TR("Password protected: enter it under Edit"), n);
     return out;
   }
   const char *m = strstr(e, "\"message\":\"");
@@ -274,6 +276,43 @@ static bool take_radio() {
   return true;
 }
 
+/* One RPC call, with the device's password when it has one: the answer to the
+   last challenge goes with the request ("auth" object, ha2 of
+   "dummy_method:dummy_uri"); a 401 with a new challenge is answered once more.
+   false: the link failed. */
+static bool rpc(const DevCfg &c, int id, const char *method, const char *params, NimBLERemoteCharacteristic *data,
+                NimBLERemoteCharacteristic *tx, NimBLERemoteCharacteristic *rx) {
+  static char req[480];
+  cur_has_pass = c.pass[0];
+  DigestChallenge ch;
+  bool have = c.pass[0] && auth_cache_get(c.mac, ch);
+  for (int attempt = 0; attempt < 2; attempt++) {
+    int n = snprintf(req, sizeof(req), "{\"id\":%d,\"src\":\"shelly-dash\",\"method\":\"%s\",\"params\":%s", id, method, params);
+    if (have) {
+      DigestAnswer a;
+      digest_answer(c.pass, ch, "dummy_method:dummy_uri", a);
+      auth_cache_put(c.mac, ch);
+      bool num = true;  // firmware before 2.0 has a numeric nonce, later a base64 string
+      for (const char *p = ch.nonce; *p; p++)
+        if (!isdigit((unsigned char)*p)) num = false;
+      n += snprintf(req + n, sizeof(req) - n,
+                    ",\"auth\":{\"realm\":\"%s\",\"username\":\"admin\",\"nonce\":%s%s%s,\"cnonce\":%s,\"nc\":\"%s\","
+                    "\"response\":\"%s\",\"algorithm\":\"SHA-256\"}",
+                    ch.realm, num ? "" : "\"", ch.nonce, num ? "" : "\"", a.cnonce, a.nc, a.response);
+    }
+    snprintf(req + n, sizeof(req) - n, "}");
+    if (!rpc_call(data, tx, rx, req)) return false;
+    if (!c.pass[0] || attempt) return true;
+    const char *e = strstr(rx_buf, "\"error\":");
+    if (!e || !strstr(e, "401")) return true;
+    DigestChallenge got;
+    if (!digest_parse(e, got)) return true;
+    ch = got;
+    have = true;
+  }
+  return true;
+}
+
 /* One button's request on an open link: switch (set 0/1) and/or read.
    Returns false when the link itself failed (the rest can't be asked either). */
 static bool serve(int i, int set, NimBLERemoteCharacteristic *data, NimBLERemoteCharacteristic *tx,
@@ -285,13 +324,12 @@ static bool serve(int i, int set, NimBLERemoteCharacteristic *data, NimBLERemote
   dev_note_busy(i, true);
   busy_dev = i;
   const char *why = nullptr;
-  char err[48], req[120];
+  char err[48], params[48];
   bool ok = true, link_ok = true;
   if (set >= 0 && c.kind == KIND_SWITCH) {
     busy_stage = "switching";
-    snprintf(req, sizeof(req), "{\"id\":1,\"src\":\"shelly-dash\",\"method\":\"Switch.Set\",\"params\":{\"id\":%u,\"on\":%s}}",
-             c.channel, set ? "true" : "false");
-    ok = link_ok = rpc_call(data, tx, rx, req);
+    snprintf(params, sizeof(params), "{\"id\":%u,\"on\":%s}", c.channel, set ? "true" : "false");
+    ok = link_ok = rpc(c, 1, "Switch.Set", params, data, tx, rx);
     if (ok && json_error(err, sizeof(err))) {
       ok = false;
       why = err;
@@ -302,9 +340,8 @@ static bool serve(int i, int set, NimBLERemoteCharacteristic *data, NimBLERemote
   float p = NAN, v = NAN, a = NAN, t = NAN, e = NAN;
   if (ok) {
     busy_stage = "reading";
-    snprintf(req, sizeof(req), "{\"id\":2,\"src\":\"shelly-dash\",\"method\":\"%s.GetStatus\",\"params\":{\"id\":%u}}",
-             c.kind == KIND_TEMP ? "Temperature" : "Switch", c.channel);
-    ok = link_ok = rpc_call(data, tx, rx, req);
+    snprintf(params, sizeof(params), "{\"id\":%u}", c.channel);
+    ok = link_ok = rpc(c, 2, c.kind == KIND_TEMP ? "Temperature.GetStatus" : "Switch.GetStatus", params, data, tx, rx);
     if (!ok) why = TR("No answer over Bluetooth");
     else if (json_error(err, sizeof(err))) {
       ok = false;

@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0 (copied from esp32-s3-ws4-caravan-mini-shelly)
+// esp32-S3-ws4-shelly-cp v0.3.0 (copied from esp32-s3-ws4-caravan-mini-shelly)
 /**
  * lv_conf.h for LVGL 8.3/8.4 - shared by every Arduino sketch on this machine.
  *

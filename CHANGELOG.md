@@ -1,5 +1,14 @@
-<!-- esp32-S3-ws4-shelly-cp v0.2.0 -->
+<!-- esp32-S3-ws4-shelly-cp v0.3.0 -->
 # Changelog
+
+## 0.3.0 (2026-12-27)
+
+- Shelly passwords: Gen2/3/4 over WiFi (SHA-256 digest in the Authorization header) and over
+  Bluetooth ("auth" object in the RPC call); Gen1 over WiFi (basic authentication). The user is
+  always admin. The last challenge is kept per device, so a request normally needs no extra round trip
+- Password field under Edit, and on both Add panels; a found device with a password is asked
+  again with it, so its outputs and sensors are listed; "Wrong password" when it is refused
+- Buttons saved by 0.2.0 are carried over (new key "dev3")
 
 ## 0.2.0 (2026-12-17)
 

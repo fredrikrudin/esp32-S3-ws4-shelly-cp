@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0 (from esp32-s3-ws4-caravan-mini-shelly v1.1.0, unchanged apart from logging)
+// esp32-S3-ws4-shelly-cp v0.3.0 (from esp32-s3-ws4-caravan-mini-shelly v1.1.0, unchanged apart from logging)
 /* Board hardware: IO expander, touch, RGB display, LVGL driver setup, backlight */
 #include "app.h"
 #include <type_traits>

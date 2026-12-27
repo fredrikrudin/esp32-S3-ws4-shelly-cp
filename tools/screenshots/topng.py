@@ -1,4 +1,4 @@
-# esp32-S3-ws4-shelly-cp v0.2.0 (from esp32-s3-ws4-caravan-mini)
+# esp32-S3-ws4-shelly-cp v0.3.0 (from esp32-s3-ws4-caravan-mini)
 import sys, glob, os, numpy as np
 from PIL import Image
 d = sys.argv[1]

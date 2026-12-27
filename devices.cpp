@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* The dashboard's buttons: what each one is switched to, and the requests waiting
    for the two workers (WiFi in shelly_http.cpp, Bluetooth in shelly_ble.cpp).
 

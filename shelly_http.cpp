@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* Shelly devices over WiFi: plain HTTP on the local network, no cloud.
 
    Gen2 and later (Plus, Pro, Gen3, Gen4), JSON-RPC over HTTP GET:
@@ -8,50 +8,86 @@
      /relay/N?turn=on|off                   -> {"ison":true,...}
      /status                                -> {"relays":[{"ison":..}], "meters":[{"power":..}], ...}
 
-   A device with a password answers 401; that isn't supported yet (Gen2 uses
-   SHA-256 digest authentication, which needs its own code).
+   A device with a password answers 401: Gen2 and later get SHA-256 digest
+   authentication (auth.cpp), Gen1 basic authentication, both as user admin.
 
    Reads are cheap (one short request, ~20-80 ms on a home network), so WiFi
    devices are read every few seconds while the screen is lit. */
 #include "app.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include "esp_random.h"
 
 #define RX_CAP 4096
 
 static char *rx = NULL;  // PSRAM; this task only
 static TaskHandle_t task = NULL;
 
-int http_get(const char *host, const char *path, char *buf, size_t cap, uint16_t timeout_ms) {
+/* One GET. ch (may be null): answer this challenge. The 401's challenge, if any,
+   comes back in got. */
+static int get_once(const char *host, const char *path, char *buf, size_t cap, uint16_t timeout_ms,
+                    const char *pass, uint8_t gen, DigestChallenge *ch, DigestChallenge *got) {
   buf[0] = 0;
-  if (!net_connected()) return -100;
-  char url[128];
+  if (got) got->valid = false;
+  char url[160];
   snprintf(url, sizeof(url), "http://%s%s", host, path);
   HTTPClient http;
   http.setConnectTimeout(timeout_ms);
   http.setTimeout(timeout_ms);
   http.setReuse(false);
   if (!http.begin(url)) return -101;
+  if (pass && pass[0] && gen < 2) http.setAuthorization("admin", pass);  // Gen1: basic
+  if (ch && ch->valid) {
+    char ha2in[160], hdr[480];
+    snprintf(ha2in, sizeof(ha2in), "GET:%s", path);
+    DigestAnswer a;
+    digest_answer(pass, *ch, ha2in, a);
+    snprintf(hdr, sizeof(hdr),
+             "Digest username=\"admin\", realm=\"%s\", nonce=\"%s\", uri=\"%s\", algorithm=SHA-256, "
+             "response=\"%s\", qop=auth, nc=%s, cnonce=\"%s\"",
+             ch->realm, ch->nonce, path, a.response, a.nc, a.cnonce);
+    http.addHeader("Authorization", hdr);
+  }
+  const char *want_hdr[] = { "WWW-Authenticate" };
+  http.collectHeaders(want_hdr, 1);
   int code = http.GET();
+  if (code == 401 && got) digest_parse(http.header("WWW-Authenticate").c_str(), *got);
   if (code > 0) {
     /* read straight into the buffer: no String, nothing large in internal RAM */
     WiFiClient *s = http.getStreamPtr();
     int want = http.getSize();  // -1 when the device doesn't say (chunked)
-    size_t got = 0;
+    size_t got_n = 0;
     uint32_t t0 = millis();
-    while (s && got + 1 < cap && (want < 0 || (int)got < want) && millis() - t0 < timeout_ms) {
-      int a = s->available();
-      if (a <= 0) {
+    while (s && got_n + 1 < cap && (want < 0 || (int)got_n < want) && millis() - t0 < timeout_ms) {
+      int av = s->available();
+      if (av <= 0) {
         if (!http.connected()) break;
         delay(2);
         continue;
       }
-      if ((size_t)a > cap - 1 - got) a = cap - 1 - got;
-      got += s->readBytes(buf + got, a);
+      if ((size_t)av > cap - 1 - got_n) av = cap - 1 - got_n;
+      got_n += s->readBytes(buf + got_n, av);
     }
-    buf[got] = 0;
+    buf[got_n] = 0;
   }
   http.end();
+  return code;
+}
+
+int http_get(const char *host, const char *path, char *buf, size_t cap, uint16_t timeout_ms, const char *pass, uint8_t gen) {
+  buf[0] = 0;
+  if (!net_connected()) return -100;
+  bool digest = pass && pass[0] && gen >= 2;
+  DigestChallenge ch, got;
+  bool have = digest && auth_cache_get(host, ch);
+  int code = get_once(host, path, buf, cap, timeout_ms, pass, gen, have ? &ch : nullptr, digest ? &got : nullptr);
+  if (have) auth_cache_put(host, ch);  // nc moved on
+  /* 401 with a challenge: no answer was sent yet, or the nonce had run out.
+     Answer the new one, once; a second 401 means the password is wrong. */
+  if (code == 401 && digest && got.valid) {
+    code = get_once(host, path, buf, cap, timeout_ms, pass, gen, &got, nullptr);
+    auth_cache_put(host, got);
+  }
   return code;
 }
 
@@ -104,9 +140,9 @@ static const char *array_item(const char *from, const char *key, int n) {
   return NULL;
 }
 
-static const char *code_text(int code) {
+static const char *code_text(int code, bool has_pass) {
   static char b[40];
-  if (code == 401) return TR("Password protected (not supported yet)");
+  if (code == 401) return has_pass ? TR("Wrong password") : TR("Password protected: enter it under Edit");
   if (code == 404) return TR("No such output on this device");
   if (code == -100) return TR("WiFi not connected");
   if (code < 0) return TR("Not reachable");
@@ -133,20 +169,20 @@ static void do_device(int i, int set) {
     /* a temperature sensor (Add-on on a Plus or Pro): Temperature.GetStatus,
        {"id":100,"tC":21.4,"tF":70.5}; tC is null when the sensor can't be read */
     snprintf(path, sizeof(path), "/rpc/Temperature.GetStatus?id=%u", c.channel);
-    code = http_get(c.host, path, rx, RX_CAP, 3000);
-    if (code != 200) why = code == 404 || code == 500 ? TR("No such sensor on this device") : code_text(code);
+    code = http_get(c.host, path, rx, RX_CAP, 3000, c.pass, c.gen);
+    if (code != 200) why = code == 404 || code == 500 ? TR("No such sensor on this device") : code_text(code, c.pass[0]);
     else if (isnan(t = jnum(rx, "tC"))) why = TR("Sensor not reading");
   } else if (c.gen >= 2) {
     if (set >= 0) {
       snprintf(path, sizeof(path), "/rpc/Switch.Set?id=%u&on=%s", c.channel, set ? "true" : "false");
-      code = http_get(c.host, path, rx, RX_CAP, 3000);
-      if (code != 200) why = code_text(code);
+      code = http_get(c.host, path, rx, RX_CAP, 3000, c.pass, c.gen);
+      if (code != 200) why = code_text(code, c.pass[0]);
       else logf("%s switched %s", c.name, set ? "on" : "off");
     }
     if (!why) {
       snprintf(path, sizeof(path), "/rpc/Switch.GetStatus?id=%u", c.channel);
-      code = http_get(c.host, path, rx, RX_CAP, 3000);
-      if (code != 200) why = code_text(code);
+      code = http_get(c.host, path, rx, RX_CAP, 3000, c.pass, c.gen);
+      if (code != 200) why = code_text(code, c.pass[0]);
       else if (!jbool(rx, "output", &on)) why = TR("No switch in the answer");
       else {
         p = jnum(rx, "apower");
@@ -159,14 +195,14 @@ static void do_device(int i, int set) {
   } else {
     if (set >= 0) {
       snprintf(path, sizeof(path), "/relay/%u?turn=%s", c.channel, set ? "on" : "off");
-      code = http_get(c.host, path, rx, RX_CAP, 3000);
-      if (code != 200) why = code_text(code);
+      code = http_get(c.host, path, rx, RX_CAP, 3000, c.pass, c.gen);
+      if (code != 200) why = code_text(code, c.pass[0]);
       else logf("%s switched %s", c.name, set ? "on" : "off");
     }
     if (!why) {
-      code = http_get(c.host, "/status", rx, RX_CAP, 3000);
+      code = http_get(c.host, "/status", rx, RX_CAP, 3000, c.pass, c.gen);
       const char *r = code == 200 ? array_item(rx, "relays", c.channel) : NULL;
-      if (code != 200) why = code_text(code);
+      if (code != 200) why = code_text(code, c.pass[0]);
       else if (!r || !jbool(r, "ison", &on)) why = TR("No such output on this device");
       else {
         /* GUESS: on 1PM / 2.5 / Plug S, meters[N] belongs to relay N */

@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* Icons for the dashboard buttons, 20 and 36 px, 4 bpp: Font Awesome Free 6 (solid),
  * https://fontawesome.com, CC BY 4.0. Generated with lv_font_conv 1.5.2.
  * power f011, lightbulb f0eb, plug f1e6, fire f06d, fan f863, droplet f043,

@@ -1,4 +1,4 @@
-<!-- esp32-S3-ws4-shelly-cp v0.2.0 -->
+<!-- esp32-S3-ws4-shelly-cp v0.3.0 -->
 # License
 
 Copyright (c) 2026 Fredrik Rudin

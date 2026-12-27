@@ -1,4 +1,4 @@
-// esp32-S3-ws4-shelly-cp v0.2.0
+// esp32-S3-ws4-shelly-cp v0.3.0
 /* WiFi, the clock, and finding Shelly devices on the network.
 
    One network task does everything that can block: joining, mDNS searches and
@@ -18,6 +18,7 @@ static char status_txt[64] = "WiFi not set up";
 static volatile bool want_search = false, searching = false;
 static volatile bool want_probe = false, probing = false;
 static char probe_host[40];
+static char probe_pass[33];
 static FoundWifi found[MAX_FOUND];
 static int found_n = 0;
 static FoundWifi probe_res;
@@ -98,7 +99,7 @@ static void jstr(const char *buf, const char *key, char *out, size_t n) {
   out[k] = 0;
 }
 
-static bool probe(const char *host, FoundWifi *f) {
+static bool probe(const char *host, FoundWifi *f, const char *pass = "") {
   memset(f, 0, sizeof(*f));
   strlcpy(f->host, host, sizeof(f->host));
   int code = http_get(host, "/shelly", probe_buf, PROBE_CAP, 2500);
@@ -117,12 +118,12 @@ static bool probe(const char *host, FoundWifi *f) {
     f->auth = a && !strncmp(a, "true", 4);
   }
   if (!f->name[0]) strlcpy(f->name, f->model[0] ? f->model : host, sizeof(f->name));
-  if (f->auth) return true;  // the rest needs the password
+  if (f->auth && !pass[0]) return true;  // the rest needs the password
 
   /* how many switch outputs: Gen2+ lists "switch:0", "switch:1" ... in its status;
      Gen1 has a "relays" array in /status */
   if (f->gen >= 2) {
-    if (http_get(host, "/rpc/Shelly.GetStatus", probe_buf, PROBE_CAP, 3000) == 200) {
+    if ((code = http_get(host, "/rpc/Shelly.GetStatus", probe_buf, PROBE_CAP, 3000, pass, f->gen)) == 200) {
       char key[16];
       for (int k = 0; k < 8; k++) {
         snprintf(key, sizeof(key), "\"switch:%d\"", k);
@@ -135,7 +136,7 @@ static bool probe(const char *host, FoundWifi *f) {
       }
     }
   } else {
-    if (http_get(host, "/status", probe_buf, PROBE_CAP, 3000) == 200) {
+    if ((code = http_get(host, "/status", probe_buf, PROBE_CAP, 3000, pass, f->gen)) == 200) {
       const char *r = strstr(probe_buf, "\"relays\":[");
       if (r) {
         const char *end = strchr(r, ']');
@@ -144,6 +145,7 @@ static bool probe(const char *host, FoundWifi *f) {
       }
     }
   }
+  f->pass_wrong = f->auth && code == 401;
   return true;
 }
 
@@ -199,7 +201,8 @@ int net_search_results(FoundWifi *out, int max) {
   return n;
 }
 
-void net_probe_start(const char *host) {
+void net_probe_start(const char *host, const char *pass) {
+  strlcpy(probe_pass, pass ? pass : "", sizeof(probe_pass));
   if (probing) return;
   strlcpy(probe_host, host, sizeof(probe_host));
   probing = true;
@@ -281,7 +284,7 @@ static void task_fn(void *) {
     if (want_probe) {
       want_probe = false;
       FoundWifi f;
-      bool ok = net_connected() && probe(probe_host, &f);
+      bool ok = net_connected() && probe(probe_host, &f, probe_pass);
       xSemaphoreTake(net_mtx, portMAX_DELAY);
       probe_res = f;
       probe_ok = ok;
